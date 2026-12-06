@@ -1,5 +1,10 @@
 # MVP Features Explicitly Out of Scope
 
+> **LGND/ADB context — minimal agent-evaluation scope confirmed:** read [the report brief](LGND-REPORT-CONTEXT.md).
+> The report's consultancy scope and exploratory agent section do not prohibit our sandbox or commit us to every task family.
+> Suhas confirmed an agent-evaluation sandbox; Strands is part of the workflow being assessed.
+> See the report brief and Kiro prompts for that scope; broader benchmark studies remain future work.
+
 > **For agents — what this file is:** What we are NOT building in the MVP, and why. It also holds the caption-task stretch reference (rubric, answer key, risks), so that material isn't lost. Check this before adding any feature.
 
 > Scope: **ADB agentic eval only**. Captions are a stretch after the ADB stretch goals. Index: [README.md](README.md)
@@ -11,9 +16,12 @@
 | Running Clay's whole eval backlog | One representative eval proves the loop |
 | Partner-account (ADB) deployment, multi-account or cross-account setups | We use a single sandbox account only |
 | Continental-scale builds, SageMaker HyperPod or large Trainium clusters | Too big for a 2-day sandbox and on the disallow list |
-| Full production observability or warehouse stack (Snowflake/Iceberg/Athena, Managed Grafana) | A lightweight trace/metadata store is enough |
+| Full production observability or warehouse stack (Snowflake/Iceberg/Athena, Managed Grafana) | A lightweight trace/metadata store is enough. (Athena with DuckDB parity is a Could, SD A10.) |
 | Any private or sensitive customer data | Public or synthetic data only |
 | Integrating with Clay's production systems | Greenfield sandbox, but the shapes should map back cleanly |
+| Bedrock Knowledge Bases, Guardrails, SageMaker, DynamoDB | SD A10 "Cut": the gateway owns enforcement |
+| Public S3 static hosting | Block Public Access is on by default; use a local file, a presigned URL or CloudFront/OAC (SD A9) |
+| An LLM judge as the output grade | The verifier is a separately reported signal, never the grade (SCOPE D43) |
 
 ## Stretch reference: caption-generation task (recorded here, not MVP)
 
