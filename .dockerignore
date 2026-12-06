@@ -1,0 +1,27 @@
+.git
+.gitignore
+.venv
+.agents
+.kiro
+.mypy_cache
+.pytest_cache
+.ruff_cache
+__pycache__
+*.pyc
+node_modules
+ui/node_modules
+ui/dist
+infra/cdk.out
+infra/outputs.json
+runs
+evals
+dev-docs
+docs
+tests
+# ...except the planted traces the Validation screen scores (GET /api/validation)
+!tests/fixtures/planted
+.env
+.env.*
+*.pem
+*.key
+runs-try

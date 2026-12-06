@@ -55,18 +55,17 @@ build/
 tmp/
 temp/
 *.tmp
-.hypothesis/
 
-# Treehouse local store (default $TREEHOUSE_STORE)
-.treehouse/
+# Sandbox run output (samples/ is committed, runs/ and evals/ are not)
+/runs/
+/runs-try/
+/evals/
 
-# Treehouse outputs (demo store, cassettes from record mode)
-out/
-.treehouse/
+# CDK
+cdk.out/
+infra/outputs.json
+infra/cdk-outputs.json
+infra/cdk.context.json
 
-# /lead process state (local only)
-.lead/
-CODEX-WORK-SINCE-KIRO-MERGE.md
-
-.claude/*.local.md
-RESUME.lead.md
+# Staged data (embeddings); see scripts/stage_embeddings.py
+/data/

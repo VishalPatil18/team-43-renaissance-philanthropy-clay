@@ -1,5 +1,5 @@
 {
-  "name": "treehouse-ui",
+  "name": "claysandbox-ui",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -7,23 +7,16 @@
     "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
-    "test": "npm run test:e2e",
-    "test:e2e": "node tests/product-browser.cjs",
-    "test:start": "node tests/product-start-browser.cjs",
-    "test:investigation": "node tests/investigation-browser.cjs",
-    "test:shell": "node --test tests/shell-contract.test.mjs",
-    "test:flow": "node tests/shell-flow.cjs",
-    "test:pitch": "node tests/pitch-browser.cjs"
+    "test": "node --experimental-strip-types --test tests/model.test.ts && vite build --ssr tests/render.tsx --outDir node_modules/.cache/ui-tests && node node_modules/.cache/ui-tests/render.js",
+    "test:browser": "node tests/browser.cjs"
   },
   "dependencies": {
-    "@fontsource/pixelify-sans": "5.3.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
   "devDependencies": {
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
-    "playwright": "1.64.1",
     "typescript": "7.0.2",
     "vite": "8.3.5"
   },

@@ -9,9 +9,13 @@ Older cut-line decisions remain in Git history and the council designs; they are
 
 ## Report-driven questions — not approved work packages
 
-Suhas confirmed the minimal pipeline in [OUTLINE.md](OUTLINE.md). The broader
-[LGND/ADB report context](LGND-REPORT-CONTEXT.md) raises these gaps for later scoping; the
-confirmation does not commit to all of them:
+| Feature | Why it was cut | How we would build it | Effort guess |
+|---|---|---|---|
+| Interrupt a Bedrock call already in flight when `max_seconds` runs out | The guard checks before each call (architecture §9.2), so a long call finishes first and the overshoot is recorded. Good enough for the MVP | Use `converse_stream` and stop reading the stream when the watchdog fires, or run the call in a worker thread with cancellation | ~3 h |
+| Reconcile estimated cost with the real AWS bill | Costs come from a price table and are labelled estimates (DD-032). The bill lags by a day and Claude is billed under Marketplace product names | Turn on Bedrock model invocation logging and join token counts to Cost Explorer usage types; report the difference per eval | ~4 h |
+| LGND Geo MCP as an optional tool set (`toolsets/lgnd.yaml`) | Whitelist access to the commercial LGND Geo MCP was not confirmed by Clay during the build (X-06, DD-015). Our own open `clay-embeddings` server covers embeddings for T4 | Once access arrives: add `toolsets/lgnd.yaml` with the server's pinned command, credentials passed through its `env:` from the user's environment (never committed), and a capability map entry for `embedding_similarity`; then run T4 on both tool sets to compare | ~2 h |
+| Clay embeddings beyond the six staged counties and two months | Staging every geohash partition is ~350 MB per partition-month; the server only searches what `scripts/stage_embeddings.py` staged (Jan and Jul 2024) | Serve directly from the Source Cooperative partitions with DuckDB per query, or index all US partitions in a vector store (S3 Vectors) | ~1 day |
+| Measured Fargate run time in the pre-flight estimate | The estimate uses a default of 120 s per run (flagged as a guess) because the stored traces' `wall_ms` is not read yet | Add `wall_ms` to the token-history query and use its median per (template, model, harness) | ~1 h |
 
 - Asset/cell/site-aware grading: any-touch cell matching, object IoU, deduplication and dated updates
   differ from the current point-distance evaluator. Existing grades need their own version/meaning.

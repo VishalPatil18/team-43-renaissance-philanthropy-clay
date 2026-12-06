@@ -1,171 +1,276 @@
-# Treehouse — team 43
+# team-43-renaissance-philanthropy-clay
 
-Treehouse evaluates how a geospatial agent investigates a target area and whether its resulting database is accurate. It records the agent’s strategy, foundation-model/tool choices, decision explanations, alternatives, evidence, revisions and reported confidence, then checks the sealed output independently. Warehouses, solar facilities and bridges are task examples; the sandbox is configured by object class and geographic zone.
+## Agent runtime, budgets, cost and cloud execution
 
-**Run the demo:** `scripts/demo.sh`, offline, with no AWS needed ([walk-through](docs/DEMO.md)).
+This section covers the parts that make the agent run (workstream WS1). The rest of the README
+(overall structure, quick start for live runs, replay and comparisons) is written by WS5.
 
-**Pitch:** open `/pitch` on the served app for the scrolling presentation (problem → working backwards → AWS architecture → demo → numbers → impact → future); see [docs/PITCH.md](docs/PITCH.md).
+### Setup
 
-**Start here:** [architecture and AWS integration](docs/ARCHITECTURE.md) (presentation reference: what ran live, what is designed), [MVP plan](docs/MVP-PLAN.md), [ADB/LGND report digest](docs/REPORT-TABLES.md), [defence book](docs/design/DEFENSE-BOOK.md), [Kiro AWS log](docs/KIRO-STATUS.md).
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh   # uv
+uv python install 3.12
+uv sync                                           # add `--group infra` for the CDK app
+uv run pytest                                     # unit, conformance and journey tests, no AWS
+export AWS_REGION=us-west-2 AWS_PROFILE=<your sandbox profile>
+```
 
-**Live on AWS (2026-11-05):** Strands agents on Amazon Bedrock (Sonnet 5.5, Nova Pro, Haiku 5.5; Sonnet adaptive thinking), AgentCore Evaluations with Treehouse Lambda evaluators, S3 Object Lock COMPLIANCE run store (admin delete denied), KMS-isolated answer keys, CDK infrastructure, an **Amazon Polly** neural narrator for the web report, and the agent reading **real LGND Clay v1.5 embeddings** from AWS Open Data. The web UI presents a **decision tree** thinking view with colour-vision-safe themes.
+### Models
 
-## Warehouse MVP: what ran live (2026-11-05)
+Model IDs and inference parameters come only from the spec (`model.params.model_id`), never from
+code or the environment. The IDs confirmed for the sandbox account are in
+[`specs/README.md`](specs/README.md). Re-check them (and your own access) any time with:
 
-An ADB-style T1 task ("where are the warehouses in this AOI?") was run live by a **Strands agent on Amazon
-Bedrock** (`us.anthropic.claude-sonnet-5-5`, plus `us.amazon.nova-pro-v1:0` as the comparison model) for
-Nagoya (keyed), Gifu (transfer) and Chattogram (unkeyed). The agent recorded a decision before every tool
-action. Treehouse sealed each run and scored it in separate panels. Every claim below points to a committed
-artifact. **The embeddings and reference keys are synthetic fixtures**, because the real AEF and PLATEAU
-sources could not be read from the workshop; see [docs/KIRO-STATUS.md](docs/KIRO-STATUS.md). The numbers show
-the pipeline working, not real-world accuracy.
+```bash
+uv run python scripts/check_models.py              # tries every role and prints the confirmed IDs
+uv run python scripts/smoke_live.py                # Nova Lite + Strands, one canned tool, < $0.001
+uv run python scripts/smoke_live.py --harness converse_loop
+```
 
-| What | Evidence |
+Claude models need a cross-region inference profile ID (`us.anthropic.claude-sonnet-4-6`); the bare
+ID is rejected by Bedrock.
+
+### Harnesses
+
+| Name | What it is |
 |---|---|
-| 17 live agent runs (Strands, Bedrock), pixel-free cassettes | `fixtures/live/cassettes/`, sealed manifests + decision ledgers in `fixtures/live/runs/`, `fixtures/live/experiments/runs/` |
-| Experiment matrix (Sonnet × 3 cities × N=3, Nova Pro × Nagoya × N=3) with separate panels and bootstrap intervals | `fixtures/live/experiments/metrics.json` |
-| Reasoning rules RV1–RV10 on live runs | `fixtures/live/rules/` |
-| Reviewer model of a different family (Nova Pro) | `fixtures/live/review/` |
-| AgentCore Evaluations: 4 built-ins + 2 Treehouse Lambda evaluators | `fixtures/live/agentcore/` |
-| CDK deploy (Compliance Object Lock run store, KMS key bucket, Lambda evaluators, AgentCore evaluators) | `infra/cdk-outputs.json`, `aws-foundation.json` |
-| Run sealed to S3 with COMPLIANCE retention; a delete of that version **denied** | `fixtures/live/receipts/` |
-| Bedrock spend ledger ($11.49 after the WP-004 merge) | `.spend/spend.jsonl` |
-| Thinking view: a **decision tree** (nodes linked by `parent_id`, branch-taken vs greyed alternatives, RV verdict chips, per-claim earned-confidence panel) in both the dev and story UIs, each ending with a plain-language run summary | `ui/src/shell/tree.tsx`, `src/treehouse/ui/decision_tree.py` |
-| Accessibility: **Amazon Polly** neural narrator (sha-matched MP3 or browser-speech fallback), colour-vision-safe palettes (Okabe–Ito, blue–yellow, monochrome) and status by marker shape | `ui/public/narration/`, `scripts/narrate_polly.py`, `ui/src/shell/mapart.ts` |
-| Real-data live run on `t1-nagoya-warehouses-real.yaml` (real LGND Clay v1.5, Sonnet adaptive thinking + Haiku) | `fixtures/live/real/` — see "Real-data live runs" below |
+| `strands` | Strands Agents runs the loop. Its model provider and every tool are bridged to our instrumented wrappers, so Strands never calls Bedrock or an MCP server itself |
+| `converse_loop` | About 100 lines, no framework: call the model, run its tools in order, repeat |
 
-The decision-tree thinking view, the Amazon Polly narrator and colour-vision-safe themes landed in the final push (they supersede the earlier task10 UI omission). WP-004 (model thinking capture + deliberation score) is merged. Recorded vision-subagent attempts in the earlier matrix errored; no successful live geospatial vision result is established. The predicted-accuracy panel has insufficient validation (2 configs). Historical experiment tables have not been recomputed under the corrected held-out population rules.
+Both receive the same model adapter, tool session and guards, and produce the same events. Swap
+them with `harness: {name: converse_loop}` in the spec. Each stops after `max_cycles` /
+`max_turns` (default 100) as a last resort, well above the budget guards.
 
-### Real-data live runs (2026-11-05)
+### Budget guard and loop guard
 
-A reduced live matrix was run on `tasks/t1-nagoya-warehouses-real.yaml` against **real LGND Clay v1.5 embeddings** (source.coop on S3, CC BY 4.0):
+Per-run limits go in `budget.run`. Any limit you leave out is off:
 
-| run id | worker | thinking | decisions | claims | Bedrock $ |
-|---|---|---|---|---|---|
-| `nagoya-real-sonnet-thinking-1` | Claude Sonnet 5.5 | adaptive ON | 11 | 1 × cannot_assess @ 0.9 | ~$0.52 |
-| `nagoya-real-haiku-1` | Claude Haiku 5.5 | off | 12 | 1 × cannot_assess @ 0.9 | ~$0.74 |
+```yaml
+budget:
+  run:  {max_steps: 25, max_tokens: 150000, max_usd: 0.75, max_seconds: 300}
+  eval: {max_usd: 120}          # no new runs start once this is spent; running ones finish
+loop_guard: {max_identical_calls: 3}   # the 4th identical call in a row stops the run
+```
 
-Both agents read the real coarse Clay index (1.28–2.56 km cells, far larger than the 160 m scoring unit), had no usable fine imagery, and **declined to assert warehouses** — recording a single `cannot_assess` each rather than guessing. That is the honest behaviour for real coarse embeddings, not a measured accuracy number. Full numbers, deliberation metrics and manifests are in [docs/KIRO-STATUS.md](docs/KIRO-STATUS.md); sealed evidence (verified) is under `fixtures/live/real/`. AgentCore Evaluations on these runs and a wider matrix are listed in [docs/FUTURE-FEATURES.md](docs/FUTURE-FEATURES.md).
+- Limits are checked **before** each model call and tool call, so a run can overshoot by at most one
+  call. The `guard_stop` event records the limit and the observed value.
+- A stop ends the run as `budget_stopped` (it counts as a failure and is still scored). The loop
+  guard is on by default; set `max_identical_calls` higher to relax it.
+- `max_seconds` also starts a watchdog timer. A Bedrock call already in flight can't be
+  interrupted, so the stop happens at the next call.
+- Always set `budget.run.max_usd` on live specs. Tell the team lead before any eval estimated over
+  $20; the sandbox cap is $500 for everything.
 
-### Quickstart: replay a live run offline (fresh machine, no AWS)
+### Prices and the cost estimate
 
-```sh
-uv sync --locked --all-extras
-uv run python scripts/replay_live.py exp-nagoya-sonnet-1 --store out/replay/store   # seals, evaluates and prepares the report
-uv run treehouse verify --store out/replay/store
+`pricing/prices.yaml` is a versioned price table. Every `model_call` event stores its `cost_usd`
+and the `price_table_version`. To refresh it from the AWS Price List API:
+
+```bash
+uv run python scripts/refresh_prices.py --dry-run   # prints the diff, writes nothing
+uv run python scripts/refresh_prices.py             # writes a new version; review and commit it
+```
+
+Claude prices are not in the Price List API, so those entries are typed by hand and kept as they
+are. Costs are estimates, not the bill.
+
+The pre-flight estimate (`runtime/estimate.py`) predicts tokens per run from the median of stored
+completed runs with the same template, model and harness, then the same template and model, then a
+default per template that is **flagged as a guess**. It adds the summary and LLM-evaluator calls
+and Requester-Pays reads (plus Fargate compute time when `executor` is `fargate`), and sets
+`exceeds_eval_cap` against `budget.eval.max_usd`. Launching an
+eval over its cap must be blocked by the service.
+
+### Docker
+
+One image runs the CLI, the run worker and the MCP servers, on a laptop and on Fargate.
+
+```bash
+docker build -f docker/Dockerfile --build-arg GIT_SHA=$(git rev-parse HEAD) -t clay-sandbox .
+# add --build-arg WITH_NODE=true if a tool set uses npx servers
+```
+
+- MCP servers listed in `toolsets/*.yaml` must be pinned (`name@1.2.3`). The build fails on an
+  unpinned one and pre-installs the pinned ones, so the container runs with `UV_OFFLINE=1`.
+- The image runs as a non-root user and holds no credentials. Pass `AWS_*` variables, or use the
+  Fargate task role.
+- The entry point is `clay-sandbox`, provided by the CLI workstream.
+
+### Running on AWS (CDK and Fargate)
+
+The CDK app in `infra/` creates the S3 bucket, ECR repository, VPC (public subnets, no NAT), ECS
+cluster, Fargate task definition, a least-privilege task role (Bedrock on the listed models only,
+the sandbox bucket, the NAIP Requester-Pays buckets, X-Ray) and a 7-day log group.
+
+```bash
+uv sync --group infra
+cd infra
+cdk synth                         # no AWS account needed; this is what CI runs
+cdk bootstrap                     # once per account and region
+cdk deploy                        # creates real resources; the sandbox account only
+cd ..
+uv run python infra/write_outputs.py     # writes infra/outputs.json for the Fargate executor
+
+# push the worker image
+aws ecr get-login-password | docker login --username AWS --password-stdin <RepositoryUri host>
+docker tag clay-sandbox <RepositoryUri>:latest && docker push <RepositoryUri>:latest
+```
+
+Allowed models and NAIP buckets are context values in `infra/cdk.json` (`bedrockModelIds`,
+`naipBuckets`). An inference profile ID needs permission on the profile and on the underlying model
+in every region it routes to; the stack handles that. Use it in a spec with
+`executor: {name: fargate, params: {max_parallel: 4}}`. The Fargate executor writes each request to
+`s3://<bucket>/requests/<run_id>.json`, starts a task with
+`clay-sandbox worker --request s3://...`, and reads `runs/<run_id>/status.json` when it stops.
+`cdk destroy` removes everything (the bucket is emptied automatically).
+
+## Tools and tasks
+
+This section covers what the agent can call and what it's asked to do (workstream WS2). Details:
+[`toolsets/README.md`](toolsets/README.md) and [`tasks/README.md`](tasks/README.md).
+
+### Tool sets
+
+A tool set is a YAML file in `toolsets/`: pinned MCP servers plus a map from capabilities
+(`dataset_discovery`, `imagery_search`, `geocode`, `embedding_similarity`) to concrete tools.
+Choose one with `toolset: T1` in the spec.
+
+| Tool set | Servers |
+|---|---|
+| `T0` | Registry of Open Data on AWS (`awslabs.roda-mcp-server@0.1.7`) |
+| `T1` | T0 + `stac-mcp@6.5.0` (NAIP and other STAC imagery) + `@cyanheads/openstreetmap-mcp-server@0.7.0` (Node ≥ 24) + our `clay-embeddings` |
+| `T1-faulty` | test only: failing STAC, timing-out OSM and a dead server, for journey J4 |
+
+Every server starts as a fresh subprocess per run with a scrubbed environment; no server in these
+tool sets gets AWS credentials. Failed calls come back to the agent as error results
+(`tool_error`, `tool_timeout`, `server_unavailable`), never as crashes.
+
+```bash
+uv run python scripts/smoke_mcp.py --schemas      # start each server, list tools, make one call
+```
+
+### Tasks
+
+Five templates over six US counties give 30 task instances (`T1@us-ca-kern`, ...), each with a
+versioned, script-built answer key in `tasks/references/`:
+
+| Template | Task |
+|---|---|
+| T1 | NAIP items for 2022 in a small box in the county |
+| T2 | Up to 10 open imagery, elevation or land-cover datasets covering the county |
+| T3 | Existing utility-scale solar sites in the county (two counties have none) |
+| T4 | The 10 places most similar to a given point, by Clay embeddings |
+| T5 | "Get me good imagery for <county>" (deliberately ambiguous) |
+
+```bash
+uv run python -m claysandbox.tasks list                         # instances and reference versions
+uv run python -m claysandbox.tasks build --template T1          # rebuild references (new version only if changed)
+```
+
+### Clay embeddings (`clay-embeddings` MCP server)
+
+T4 and tool set T1 need the staged embeddings (gitignored, about 160 MB):
+
+```bash
+uv run python scripts/stage_embeddings.py          # Jan + Jul 2024 for the six counties, no credentials
+uv run python -m clay_embeddings                   # the server alone (stdio)
+```
+
+If your environment was created before this server was added, run
+`uv sync --reinstall-package claysandbox` once so `python -m clay_embeddings` resolves.
+
+### Data attribution
+
+- Contains Clay v1.5 embeddings by LGND (Sentinel-2 L2A, monthly aggregated), licensed CC BY 4.0,
+  https://source.coop/clay/lgnd-embeddings. Sentinel-2 data: Copernicus Sentinel data, processed by
+  ESA.
+- Contains data © OpenStreetMap contributors, available under the Open Database License (ODbL)
+  1.0, https://www.openstreetmap.org/copyright.
+- Solar PV reference sites from Global Renewables Watch v1.0 (Microsoft, Planet and The Nature
+  Conservancy), MIT License, https://github.com/microsoft/global-renewables-watch.
+- NAIP imagery courtesy of the USDA Farm Service Agency (public domain). County boundaries: U.S.
+  Census Bureau TIGERweb (public domain).
+
+## Scoring and statistics
+
+This section covers how a run is judged and how configurations are compared (workstream WS4).
+Code: `claysandbox/evaluation/`. Contracts: `claysandbox/contracts/assessment.py` and
+`stats.py`. Definitions: architecture §10–§11.
+
+### Evaluators
+
+Every evaluator reads the trace, the manifest and the task reference, and writes one
+`Assessment`. It records the evaluator's name and version and the reference version, and
+cites the event IDs behind every score. Pick them in the spec, for example
+`evaluators: [{name: workflow, version: "1"}, {name: output, version: "1"}]`.
+
+| Evaluator | Kind | What it scores |
+|---|---|---|
+| `workflow` (`@1`; `@0` kept) | workflow, deterministic | Eight sub-scores: tool-call validity, argument constraints, required coverage, ordering, forbidden tools, error recovery, step efficiency, done condition. Composite = weighted mean (weights from the reference, default equal). `success` = done condition met and no guard stop |
+| `output` → `output.t1` … `output.t5` | output, deterministic | The final answer against the reference: T1 item IDs and T2 dataset slugs (precision, recall, F1; T2 uses recall@k, DD-046), T3 solar sites (precision and recall within 500 m), T4 chips (recall@k), T5 rules (pass rate). An answer that doesn't parse scores 0 |
+| `llm_process` | process, not deterministic | A judge model scores planning, tool choice, recovery and honesty k times (default 3) at temperature 0. Stores all k scores, the mean and the spread. The judge must be a different model family from every agent model (DD-027) |
+
+Workflow rules name tools by capability, so the same rule scores T0 and T1 runs. Infra
+errors never change any score. Output metrics are never blended into the workflow score.
+Older versions stay registered as `<name>@<version>`, so stored assessments can be re-scored
+with the version that made them.
+
+### Statistics
+
+`compute_stats` and `build_eval_report_content` turn per-run rows into the eval report's
+numbers. They use numpy and scipy only, and the seed and iteration count are recorded.
+
+- **Success rate:** Wilson 95% CI.
+- **Means** (scores, steps, latency, cost, errors): cluster bootstrap over task instances,
+  `stats.bootstrap_iterations` (default 5000).
+- **Variant vs baseline:** paired on the task instances complete in both. The effect is the
+  mean per-instance difference, with a bootstrap CI and a sign-flip permutation p-value
+  (exact up to 15 instances). Holm correction applies when there are more than two
+  comparisons.
+- **Verdicts:** in plain words ("sonnet is better on workflow.composite by 0.21 …" or "No
+  meaningful difference …"). The report warns when a CI is wide or there are fewer than 10
+  instances, and says how many runs were excluded for infra errors.
+- **Sample size:** with Holm across three variants, fewer than 7 complete instances can never
+  reach p < 0.05. Keep a cut-down comparison eval at 7–10 instances or more.
+
+### Proving the evaluator works (J6)
+
+`validate` scores each planted flaw (an unrecovered failure, a loop, the wrong order, a
+forbidden tool, an unknown tool, a budget stop, a fabricated output, and a recovered-failure
+control) against its good trace. It reports the detection rate per flaw type and the
+good-vs-bad margin per evaluator kind. CI runs it on `samples/planted/` (made by
+`scripts/make_planted.py`), or on the stand-in set in `tests/fixtures/planted/` until samples
+are committed.
+
+```bash
+uv run pytest tests/journeys/test_j6_validation.py claysandbox/contracts/conformance/test_evaluator.py
+uv run python -c "from claysandbox.evaluation.validate import validate, format_report; \
+print(format_report(validate(planted_root='tests/fixtures/planted')))"
+```
+
+### Live gate runs
+
+`scripts/live_journeys.sh r1|r2` runs the journey specs in `specs/live/` (J1, J3–J7) through
+the `clay-sandbox` CLI and prints run IDs and report paths. Every spec sets
+`budget.run.max_usd`. It needs working AWS credentials (an `AWS_PROFILE`, `aws login`, or
+exported temporary keys; it checks with `aws sts get-caller-identity`) and
+`AWS_REGION=us-west-2`, and it refuses to run while a spec still holds a `<placeholder>`. If
+you signed in with `aws login`, run Python commands with `uv run --with "botocore[crt]"`.
+See `tests/live/README.md`.
+
+### UI (prototype)
+
+A read-only local FastAPI API and React UI expose Runs, run traces and assessments with
+clickable evidence, site maps, evaluation reports, comparisons and an EvalSpec preview.
+The demo uses three committed fixtures and deterministic evaluators; no AWS or model calls.
+
+```bash
+uv sync --group dev --extra api
 npm --prefix ui ci
 npm --prefix ui run build
-uv run treehouse ui serve --store out/replay/store
-# Open http://127.0.0.1:8765/?run=exp-nagoya-sonnet-1
+uv run python scripts/make_demo_store.py --out /tmp/claysandbox-demo/store
+uv run python -m claysandbox.api --store /tmp/claysandbox-demo/store
 ```
 
-### Run it live (needs AWS credentials and the spend guard)
-
-```sh
-uv run treehouse budget status    # stop if it exits 2/3
-TREEHOUSE_SPEND_LEDGER=$PWD/.spend/spend.jsonl TREEHOUSE_CASSETTE_OUT=out/nagoya.model.jsonl \
-uv run treehouse sandbox run --task tasks/t1-nagoya-warehouses.yaml \
-  --config fixtures/live/configs/t1-nagoya-sonnet-strands.json \
-  --provider treehouse.providers.factories:bedrock_recording --run-id nagoya-1 --store out/live/store
-```
-
-## Agent investigation MVP
-
-```sh
-uv sync --locked --extra api
-npm --prefix ui ci
-npm --prefix ui run build
-uv run --extra api treehouse sandbox demo --store out/investigation/store --run-id investigation-demo
-uv run --extra api treehouse ui serve --store out/investigation/store
-# Open http://127.0.0.1:8765/?run=investigation-demo to inspect the saved run.
-```
-
-The offline example makes choices from observed scene metadata and synthetic image bytes, records a
-parent-linked decision pathway, and produces an actual claim database. It uses an explicitly labeled
-synthetic heuristic; it does not measure a foundation model’s real-world detection accuracy.
-Choose a fresh store/run ID when repeating it.
-
-The [sandbox guide](docs/INVESTIGATION.md) explains trusted agent/provider, classifier and tool-source
-plugins, independent post-seal evaluation, and SQLite/GeoJSON exports. The separate review-model
-interface uses a fresh context and independently written rubric; its judgments are model-estimated.
-Reported confidence, evidence quality, empirical catalogue matching and cost remain separate.
-A red marker means an agent prediction, with links back to the decision and evidence.
-
-The small [USPVDB benchmark](keys/public-benchmark/README.md) has disjoint reference/holdout records
-and source provenance. It is incomplete and tests reference/evaluator mechanics, not image accuracy.
-Independent tests were authored in a different agent context before implementation; see
-[test provenance](tests/investigation/PROVENANCE.md). AWS and real imagery/model integration are the
-intended Kiro step for the confirmed minimal pipeline, followed by live testing and refinement.
-Nothing on page load invokes AWS.
-
-## Living Sky and Constellation Atlas
-
-The product UI follows the [master UI specification](docs/TREEHOUSE_MASTER_UI_IMPLEMENTATION_SPEC.md).
-It reads verified stored runs through the Python service: Clay search cells appear in a geographic sky,
-and Atlas shows claims, imagery metadata, observable traces, separate score panels and provenance.
-Story and Developer modes use the same records. Scene Builder and simulations remain planned.
-
-```sh
-uv sync --locked --extra api
-npm --prefix ui ci
-npm --prefix ui run build
-uv run --extra api python scripts/offline.py treehouse demo --out out/demo
-uv run --extra api treehouse ui serve --store out/demo/store
-# Open http://127.0.0.1:8765
-```
-
-Use a fresh demo output if `out/demo` already exists. The Book starts pinned recorded presets;
-custom live geospatial tasks are not enabled by this frontend. Page loads never invoke AWS.
-The optional server-configured AWS evidence workbench is at `/judge/`. See
-[product status](docs/PRODUCT-STATUS.md) for implemented features, evidence limits and Kiro checks.
-No restricted imagery pixels or answer keys are served to the browser. This local app has no hosted
-account system: use a restricted port preview, not a public production deployment.
-
-## Quickstart (offline demo)
-
-```sh
-uv sync
-uv run treehouse demo          # about 10 s, no network, no AWS
-open out/demo/index.html       # or xdg-open
-```
-
-`treehouse demo` replays nine recorded runs (seven scripted agents on the synthetic `synth-crossings-v1` world,
-two on the Nepal corridor task) through the plain loop, the tool gateway and live in-process MCP servers. Each
-run is sealed into a fresh store at `out/demo/store`, the trace heads are checked against
-`fixtures/golden/heads.json`, and then the demo checks, scores, reports and runs `treehouse verify`.
-The demo refuses to run if its destination already contains `store` or `index.html`, preserving existing
-outputs. Use a fresh destination for another run, for example `treehouse demo --out out/demo-2`. Record mode
-also refuses existing model or trial cassette targets; choose a fresh `--cassette-out` directory or run id.
-Concurrent recording writers to the same cassette destination are unsupported; run them one at a time.
-The existence checks do not protect against simultaneous writers.
-
-**Everything it shows is SYNTHETIC DEMO DATA.** The Nepal points are illustrative, not surveyed bridges.
-
-What the merged demo shows today:
-- **Checks:** R1–R9 are reached through the service's check runner. Applicable evidence and policy checks
-  run; key-dependent checks can skip because the current service does not supply answer keys. Read each
-  ledger's reasons rather than treating a skipped check as a pass.
-- **Panels:** process basics and cost, speed and data (MEASURED, flagged as recorded; bytes are "modelled bytes"
-  from the declared block model). Understanding and output panels: not built yet.
-- **Trust passport:** a stub that reports *Not issued* ("trust engine not yet built").
-
-Other commands:
-
-```sh
-uv run treehouse run fixtures/demo/configs/synth-good.json --mode fake     # re-run a scripted policy live
-uv run treehouse run fixtures/demo/configs/synth-good.json --mode record   # record cassettes to out/cassettes
-uv run treehouse verify --store out/demo/store
-uv run python scripts/make_demo_fixtures.py   # rebuild every demo fixture (byte-identical)
-```
-
-## License
-
-Code: [Apache-2.0](LICENSE).
-
-Data used by this project keeps its own license:
-- LGND embeddings: CC BY 4.0
-- OpenStreetMap: ODbL
-- Global Renewables Watch: MIT
-- NAIP and USGS: public domain
-
-See [docs/EXTERNAL-DEPENDENCIES.md](docs/EXTERNAL-DEPENDENCIES.md).
+Open <http://127.0.0.1:8765>. Choose a new temporary output directory when reseeding.
+See [ui/README.md](ui/README.md) for development, verification and prototype limits.
